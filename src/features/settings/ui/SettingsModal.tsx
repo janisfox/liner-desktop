@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useOverlaySettingsStore } from "@/features/overlay";
 import { motion } from "framer-motion";
+import { FaLastfm } from "react-icons/fa";
 import {
   CloseLine,
   DiscordFill,
@@ -55,7 +56,7 @@ const TAB_ICONS: Record<TabId, React.ComponentType<SettingsNavIconProps>> = {
   Overlay: Widget5,
   Discord: DiscordFill,
   Youtube: YoutubeFill,
-  Lastfm: Book2,
+  Lastfm: FaLastfm,
   Appearance: Palette,
   Storage: Database,
   About: InfoCircle,
