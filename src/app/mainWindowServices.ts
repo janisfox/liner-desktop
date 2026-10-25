@@ -7,7 +7,11 @@ import { initClientVisitorSession } from "@/shared/youtube";
 import { initSavedTracks } from "@/features/library/saved";
 import { initConnectivity } from "@/features/connectivity";
 
+import { lastfmTracker } from "@/features/lastfm/playbackTracker";
+
 export function initMainWindowServices() {
+  if (window.linerElectron?.lastfm)
+    lastfmTracker.bind(window.linerElectron.lastfm);
   initBackgroundStorageAnalytics();
   initClientVisitorSession();
   initConnectivity();
