@@ -43,4 +43,7 @@ export interface LastfmBridge {
   updateNowPlaying: (track: LastfmListen) => void;
   scrobble: (listen: LastfmListen) => Promise<boolean>;
   onChange: (cb: (status: LastfmStatus) => void) => () => void;
+  onLog?: (
+    cb: (entry: { level: "info" | "warn"; message: string }) => void,
+  ) => () => void;
 }

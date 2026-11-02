@@ -20,6 +20,12 @@ interface LastfmDeps {
   secure: () => boolean;
   openBrowser: (url: string) => Promise<unknown>;
   changed: (status: LastfmStatus) => void;
+  log?: (level: "info" | "warn", message: string) => void;
+}
+
+function describe(err: unknown): string {
+  if (err instanceof LastfmError) return `error ${err.code}: ${err.message}`;
+  return err instanceof Error ? err.message : String(err);
 }
 
 export class LastfmService {
@@ -64,6 +70,18 @@ export class LastfmService {
 
   private emit() {
     this.deps.changed(this.status());
+  }
+
+  private log(level: "info" | "warn", message: string) {
+    this.deps.log?.(level, message);
+  }
+
+  private inactiveReason(): string | null {
+    if (!this.owner) return "not signed in to Liner";
+    if (!this.data.session) return "not connected";
+    if (!this.data.enabled) return "scrobbling is off";
+    if (this.pendingAuth) return "authorization in progress";
+    return null;
   }
 
   private persist() {
@@ -277,14 +295,15 @@ export class LastfmService {
   }
 
   async enqueue(listen: LastfmListen): Promise<boolean> {
-    if (
-      !validLastfmListen(listen) ||
-      !this.owner ||
-      !this.data.session ||
-      !this.data.enabled ||
-      this.pendingAuth
-    )
+    if (!validLastfmListen(listen)) {
+      this.log("warn", "scrobble skipped: track metadata is invalid");
       return false;
+    }
+    const inactive = this.inactiveReason();
+    if (inactive) {
+      this.log("warn", `scrobble skipped: ${inactive}`);
+      return false;
+    }
     if (
       this.data.recent.includes(listen.id) ||
       this.data.queue.some((item) => item.id === listen.id)
@@ -299,28 +318,35 @@ export class LastfmService {
     this.data.queue.push({ ...listen });
     try {
       this.persist();
-    } catch {
+    } catch (err) {
       this.data.queue.pop();
       this.error = "storage_failed";
+      this.log("warn", `scrobble not queued: ${describe(err)}`);
       this.emit();
       return false;
     }
+    this.log("info", `queued scrobble: ${listen.artist} - ${listen.track}`);
     this.emit();
     void this.flush();
     return true;
   }
 
   async updateNowPlaying(track: LastfmListen) {
-    if (
-      !validLastfmTrack(track) ||
-      !this.owner ||
-      !this.data.session ||
-      !this.data.enabled ||
-      !validCredentials(this.credentials()) ||
-      !this.data.nowPlaying ||
-      this.pendingAuth
-    )
+    if (!validLastfmTrack(track)) {
+      this.log("warn", "now playing skipped: track metadata is invalid");
       return;
+    }
+    const inactive =
+      this.inactiveReason() ??
+      (!validCredentials(this.credentials())
+        ? "no API credentials"
+        : !this.data.nowPlaying
+          ? "now playing is off"
+          : null);
+    if (inactive) {
+      this.log("warn", `now playing skipped: ${inactive}`);
+      return;
+    }
     const id = track.id;
     if (typeof id !== "string" || !id || id.length > 128) return;
     if (this.nowPlayingId === id) return;
@@ -329,11 +355,13 @@ export class LastfmService {
     try {
       await this.deps.api.nowPlaying(
         this.credentials()!,
-        this.data.session.key,
+        this.data.session!.key,
         track,
         this.controller.signal,
       );
+      this.log("info", `now playing: ${track.artist} - ${track.track}`);
     } catch (err) {
+      this.log("warn", `now playing failed (${describe(err)})`);
       if (
         generation === this.generation &&
         err instanceof LastfmError &&
@@ -432,12 +460,24 @@ export class LastfmService {
         throw new LastfmError(16, "Storage failure");
       }
       this.failures = 0;
-      this.error = items.some((item) => Number(item.ignoredMessage.code) !== 0)
-        ? "scrobble_ignored"
-        : undefined;
+      const ignored = items.filter(
+        (item) => Number(item.ignoredMessage.code) !== 0,
+      );
+      this.log(
+        ignored.length ? "warn" : "info",
+        `sent ${batch.length} scrobble(s), ${batch.length - ignored.length} accepted` +
+          ignored
+            .map(
+              (item) =>
+                `; ignored (code ${item.ignoredMessage.code}): ${item.ignoredMessage["#text"] || "no reason given"}`,
+            )
+            .join(""),
+      );
+      this.error = ignored.length ? "scrobble_ignored" : undefined;
       this.emit();
     } catch (err) {
       if (generation !== this.generation) return;
+      this.log("warn", `scrobble submission failed (${describe(err)})`);
       const code = err instanceof LastfmError ? err.code : 16;
       if (code === 9) this.expired();
       else if ([11, 16, 29].includes(code)) {

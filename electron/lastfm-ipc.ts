@@ -61,6 +61,12 @@ export function registerLastfmIpc(
       if (win && !win.isDestroyed())
         win.webContents.send("lastfm:changed", status);
     },
+    log: (level, message) => {
+      console.log(`[35m[lastfm][0m ${message}`);
+      const win = getWindow();
+      if (win && !win.isDestroyed())
+        win.webContents.send("lastfm:log", { level, message });
+    },
   });
   const updateOwner = () => {
     const user = auth.get()?.user as { id?: unknown } | undefined;

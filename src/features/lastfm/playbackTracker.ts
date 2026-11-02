@@ -1,4 +1,5 @@
 import type { Track } from "@/shared/types";
+import { log } from "@/shared/utils/logger";
 import type { LastfmBridge, LastfmListen, LastfmStatus } from "./contracts";
 
 export function lastfmMetadata(
@@ -41,6 +42,7 @@ export class LastfmPlaybackTracker {
   private submitted = false;
   private submitting = false;
   private nowPlayingSent = false;
+  private skipLogged = false;
   private lastAttempt = -Infinity;
 
   constructor(
@@ -101,6 +103,7 @@ export class LastfmPlaybackTracker {
     this.submitted = false;
     this.submitting = false;
     this.nowPlayingSent = false;
+    this.skipLogged = false;
     this.lastAttempt = -Infinity;
   }
 
@@ -142,7 +145,17 @@ export class LastfmPlaybackTracker {
     if (!playing) return;
     this.timestamp ??= Math.floor(this.wallClock() / 1000);
     const metadata = lastfmMetadata(this.track, this.durationMs, this.context);
-    if (!metadata) return;
+    if (!metadata) {
+      if (!this.skipLogged) {
+        this.skipLogged = true;
+        log(
+          "yellow",
+          "lastfm",
+          `not tracking "${this.track.title}": missing artist, title or duration`,
+        );
+      }
+      return;
+    }
     const listen: LastfmListen = {
       ...metadata,
       id: this.id,
@@ -170,6 +183,11 @@ export class LastfmPlaybackTracker {
       return;
     this.submitting = true;
     this.lastAttempt = now;
+    log(
+      "magenta",
+      "lastfm",
+      `listened long enough, scrobbling ${metadata.artist} - ${metadata.track}`,
+    );
     const id = this.id;
     void this.bridge
       .scrobble(listen)

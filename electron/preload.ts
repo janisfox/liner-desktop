@@ -294,6 +294,14 @@ const api: LinerElectronApi = {
       ipcRenderer.on("lastfm:changed", listener);
       return () => ipcRenderer.removeListener("lastfm:changed", listener);
     },
+    onLog: (cb) => {
+      const listener = (
+        _event: unknown,
+        entry: { level: "info" | "warn"; message: string },
+      ) => cb(entry);
+      ipcRenderer.on("lastfm:log", listener);
+      return () => ipcRenderer.removeListener("lastfm:log", listener);
+    },
   },
   authSession: {
     get: () => ipcRenderer.sendSync("auth:get-session") ?? null,
