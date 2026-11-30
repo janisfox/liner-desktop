@@ -12,6 +12,7 @@ export default defineConfig(({ command, mode }) => {
     process.env.LINER_CHANNEL ??
     loadEnv(mode, process.cwd(), ["LINER_CHANNEL"]).LINER_CHANNEL ??
     "production";
+  const lastfmEnv = loadEnv(mode, process.cwd(), "LASTFM_");
   if (command === "serve") {
     const devEnv = loadEnv(mode, process.cwd(), ["LINER_", "VITE_API_URL"]);
     for (const name of [
@@ -40,6 +41,10 @@ export default defineConfig(({ command, mode }) => {
           vite: {
             define: {
               __LINER_CHANNEL__: JSON.stringify(channel),
+              __LASTFM_CREDENTIALS__: JSON.stringify({
+                apiKey: lastfmEnv.LASTFM_API_KEY || "",
+                secret: lastfmEnv.LASTFM_API_SECRET || "",
+              }),
             },
           },
         },

@@ -7,6 +7,7 @@ import type { Track } from "@/shared/types";
 import { markLinerStreamFailed } from "@/shared/media/liner/linerPlayback";
 import { isLocalTrackId } from "@/shared/media/local";
 import { isSavedTrack } from "@/shared/media/saved";
+import { lastfmTracker } from "@/features/lastfm/playbackTracker";
 import { pitchShifter } from "./pitchShifter";
 import { FLAT_EQ, isEqActive } from "./equalizer";
 import {
@@ -89,6 +90,8 @@ export class PlayerRuntime {
   private attachedTrackId: string | null = null;
   // the attached source is a presigned r2 url (not a blob, not youtube)
   private attachedFromLiner = false;
+  // The previous source can stay attached while another play of the same track loads.
+  private lastfmSourceReady = false;
   private preloadingTrackId: string | null = null;
   private preloadingPromise: Promise<void> | null = null;
   private preloadAbortController: AbortController | null = null;
@@ -379,6 +382,17 @@ export class PlayerRuntime {
       if (Number.isNaN(audioEl.currentTime)) return;
 
       const posMs = Math.round(audioEl.currentTime * 1000);
+      if (
+        this.lastfmSourceReady &&
+        this.attachedTrackId === this.currentTrackId &&
+        usePlayerStore.getState().currentTrack?.id === this.currentTrackId
+      ) {
+        lastfmTracker.progress(
+          posMs,
+          !audioEl.paused && !audioEl.seeking && audioEl.readyState >= 3,
+          audioEl.playbackRate,
+        );
+      }
       usePlayerStore.getState().setPosition(posMs);
       if (
         this.recoveryHoldUntilMs !== null &&
@@ -397,6 +411,12 @@ export class PlayerRuntime {
       usePlayerStore
         .getState()
         .setDuration(Math.round(audioEl.duration * 1000));
+      if (
+        this.lastfmSourceReady &&
+        this.attachedTrackId === this.currentTrackId
+      ) {
+        lastfmTracker.duration(audioEl.duration * 1000);
+      }
       this.syncMediaSessionPosition();
     });
 
@@ -413,8 +433,22 @@ export class PlayerRuntime {
       });
     }
 
+    for (const event of [
+      "seeking",
+      "seeked",
+      "ratechange",
+      "pause",
+      "emptied",
+      "stalled",
+    ]) {
+      audioEl.addEventListener(event, () => {
+        if (audioEl === this.audio) lastfmTracker.discontinuity();
+      });
+    }
+
     audioEl.addEventListener("waiting", () => {
       if (this.isResetting || audioEl !== this.audio) return;
+      lastfmTracker.discontinuity();
       log("yellow", "audio", "buffering (waiting)");
       if (this.waitingTimer) clearTimeout(this.waitingTimer);
       this.waitingTimer = setTimeout(() => {
@@ -447,6 +481,17 @@ export class PlayerRuntime {
       const duration = audioEl.duration;
       const currentTime = audioEl.currentTime;
       if (duration > 0 && currentTime >= Math.max(0, duration - 1.5)) {
+        if (
+          this.lastfmSourceReady &&
+          usePlayerStore.getState().currentTrack?.id === this.currentTrackId
+        ) {
+          lastfmTracker.progress(
+            currentTime * 1000,
+            true,
+            audioEl.playbackRate,
+          );
+        }
+        lastfmTracker.discontinuity();
         log("cyan", "audio", "ended — skipping to next");
         this.onEnded?.();
         const state = usePlayerStore.getState();
@@ -461,6 +506,17 @@ export class PlayerRuntime {
       this.applyPlaybackRateAndPitch();
 
       if (!this.currentTrackId || audioEl.paused) return;
+      if (
+        this.lastfmSourceReady &&
+        this.attachedTrackId === this.currentTrackId &&
+        usePlayerStore.getState().currentTrack?.id === this.currentTrackId
+      ) {
+        lastfmTracker.progress(
+          audioEl.currentTime * 1000,
+          true,
+          audioEl.playbackRate,
+        );
+      }
       const currentStatus = usePlayerStore.getState().status;
       if (currentStatus !== "paused") {
         usePlayerStore.getState().setStatus("playing");
@@ -697,6 +753,7 @@ export class PlayerRuntime {
   }
 
   private safeResetAudioElement() {
+    this.lastfmSourceReady = false;
     this.isResetting = true;
     this.currentSessionExpiresAt = null;
     try {
@@ -737,6 +794,7 @@ export class PlayerRuntime {
     this.activeBlobUrl = isBlob ? url : null;
     this.attachedTrackId = trackId;
     this.attachedFromLiner = false;
+    this.lastfmSourceReady = true;
     if (previousBlob && previousBlob !== url) URL.revokeObjectURL(previousBlob);
   }
 
@@ -844,6 +902,9 @@ export class PlayerRuntime {
     startPositionMs: number = 0,
     bypassCache: boolean = false,
   ) {
+    lastfmTracker.discontinuity();
+    lastfmTracker.ensure(track, usePlayerStore.getState().playbackContext);
+    this.lastfmSourceReady = false;
     this.cancelFade();
     this.pendingStartPositionMs = startPositionMs;
     const epoch = ++this.loadEpoch;
@@ -1165,6 +1226,9 @@ export class PlayerRuntime {
       void this.loadAndPlay(currentTrack, usePlayerStore.getState().positionMs);
       return;
     }
+
+    this.lastfmSourceReady =
+      hasValidSource && this.attachedTrackId === this.currentTrackId;
 
     if (this.audio.paused) {
       this.audio.volume = 0;
