@@ -8,7 +8,8 @@ import { LastfmTab } from "./LastfmTab";
 // @ts-expect-error React act environment flag
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-vi.mock("@/shared/ui", () => ({
+vi.mock("@/shared/ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/ui")>()),
   ToggleSwitch: ({ checked, disabled, onChange, ariaLabel }: any) => (
     <button
       aria-label={ariaLabel}

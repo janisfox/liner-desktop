@@ -15,7 +15,6 @@ import {
   InfoCircle,
   Database,
   Widget5,
-  Book2,
 } from "@solar-icons/react";
 import Dialog from "@/shared/ui/Dialog";
 import { DialogHeader } from "@/shared/ui";
